@@ -1,12 +1,12 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-require("dotenv/config"); // load environment variables safely
+require("dotenv/config");
 const index_js_1 = require("@modelcontextprotocol/sdk/server/index.js");
 const stdio_js_1 = require("@modelcontextprotocol/sdk/server/stdio.js");
 const types_js_1 = require("@modelcontextprotocol/sdk/types.js");
 const tools_js_1 = require("./tools.js");
 const server = new index_js_1.Server({ name: "jira-mcp-server", version: "1.0.0" }, { capabilities: { tools: {} } });
-// List tools
+// Register all tools
 server.setRequestHandler(types_js_1.ListToolsRequestSchema, async () => ({
     tools: [
         {
@@ -14,11 +14,26 @@ server.setRequestHandler(types_js_1.ListToolsRequestSchema, async () => ({
             description: "Search issues using JQL",
             inputSchema: {
                 type: "object",
-                properties: {
-                    jql: { type: "string" },
-                    limit: { type: "number" }
-                },
+                properties: { jql: { type: "string" }, limit: { type: "number" } },
                 required: ["jql"]
+            }
+        },
+        {
+            name: "jira_get_issue",
+            description: "Get full details of a specific issue",
+            inputSchema: {
+                type: "object",
+                properties: { issue_key: { type: "string" } },
+                required: ["issue_key"]
+            }
+        },
+        {
+            name: "jira_get_project_info",
+            description: "Get details about a specific Jira project",
+            inputSchema: {
+                type: "object",
+                properties: { project_key: { type: "string" } },
+                required: ["project_key"]
             }
         },
         {
@@ -34,43 +49,89 @@ server.setRequestHandler(types_js_1.ListToolsRequestSchema, async () => ({
                 },
                 required: ["project_key", "summary", "issue_type"]
             }
+        },
+        {
+            name: "jira_add_comment",
+            description: "Add a comment to an existing issue",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    issue_key: { type: "string" },
+                    comment_text: { type: "string" }
+                },
+                required: ["issue_key", "comment_text"]
+            }
+        },
+        {
+            name: "jira_update_status",
+            description: "Change the status of an issue using a Transition ID",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    issue_key: { type: "string" },
+                    transition_id: { type: "string" }
+                },
+                required: ["issue_key", "transition_id"]
+            }
+        },
+        {
+            name: "jira_assign_issue",
+            description: "Assign an issue to a specific user account ID",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    issue_key: { type: "string" },
+                    account_id: { type: "string" }
+                },
+                required: ["issue_key", "account_id"]
+            }
         }
     ]
 }));
-// Tool execution
+// Handle tool execution
 server.setRequestHandler(types_js_1.CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
     try {
-        if (name === "jira_search") {
-            const data = await tools_js_1.jiraTools.searchIssues(args?.jql, args?.limit);
-            return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+        switch (name) {
+            case "jira_search":
+                const searchRes = await tools_js_1.jiraTools.searchIssues(args?.jql, args?.limit);
+                return { content: [{ type: "text", text: JSON.stringify(searchRes, null, 2) }] };
+            case "jira_get_issue":
+                const issueRes = await tools_js_1.jiraTools.getIssue(args?.issue_key);
+                return { content: [{ type: "text", text: JSON.stringify(issueRes, null, 2) }] };
+            case "jira_get_project_info":
+                const projRes = await tools_js_1.jiraTools.getProjectInfo(args?.project_key);
+                return { content: [{ type: "text", text: JSON.stringify(projRes, null, 2) }] };
+            case "jira_create_issue":
+                const createRes = await tools_js_1.jiraTools.createIssue(args?.project_key, args?.summary, args?.description, args?.issue_type);
+                return { content: [{ type: "text", text: `Issue Created Successfully: ${createRes.key}` }] };
+            case "jira_add_comment":
+                const commentRes = await tools_js_1.jiraTools.addComment(args?.issue_key, args?.comment_text);
+                return { content: [{ type: "text", text: `Comment added to ${args?.issue_key}` }] };
+            case "jira_update_status":
+                const statusRes = await tools_js_1.jiraTools.updateIssueStatus(args?.issue_key, args?.transition_id);
+                return { content: [{ type: "text", text: statusRes.message }] };
+            case "jira_assign_issue":
+                const assignRes = await tools_js_1.jiraTools.assignIssue(args?.issue_key, args?.account_id);
+                return { content: [{ type: "text", text: assignRes.message }] };
+            default:
+                throw new Error(`Unknown Tool: ${name}`);
         }
-        if (name === "jira_create_issue") {
-            const data = await tools_js_1.jiraTools.createIssue(args?.project_key, args?.summary, args?.description, args?.issue_type);
-            return { content: [{ type: "text", text: `Issue created: ${data.key}` }] };
-        }
-        throw new Error(`Tool ${name} not found`);
     }
     catch (error) {
-        console.error("Tool execution error:", error);
+        console.error("Tool Execution Error:", error.response?.data || error.message);
         return {
-            content: [{ type: "text", text: `Jira Error: ${error.message}` }],
+            content: [{ type: "text", text: `Jira API Error: ${JSON.stringify(error.response?.data || error.message)}` }],
             isError: true
         };
     }
 });
 async function main() {
-    try {
-        const transport = new stdio_js_1.StdioServerTransport();
-        await server.connect(transport);
-        console.error("Jira MCP Server successfully connected"); // log only to stderr
-    }
-    catch (error) {
-        console.error("MCP Server startup error:", error);
-        process.exit(1);
-    }
+    const transport = new stdio_js_1.StdioServerTransport();
+    await server.connect(transport);
+    console.error("Jira MCP Server online via Stdio");
 }
 main().catch((err) => {
-    console.error("Uncaught error:", err);
+    console.error("Fatal Server Error:", err);
     process.exit(1);
 });
